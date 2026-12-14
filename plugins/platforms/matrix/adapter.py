@@ -610,14 +610,27 @@ def ensure_matrix_deps() -> bool:
             "UserID": UserID,
         }
 
-    # A complete install (module-level imports already bound the types) needs no sync; only a
-    # partial one goes through ensure_and_bind, which rebinds after the install.
-    if extras.missing("matrix") and not extras.ensure_and_bind("matrix", _import, globals()):
-        logger.warning(
-            "Matrix: required packages not installed or need a restart. "
-            "Run `hermes pm install`, then restart Hermes."
-        )
-        return False
+    # Fork: upstream gates [matrix] to Linux ("python-olm: linux-only
+    # wheels"), so on macOS ensure_and_bind refuses before installing and
+    # every `hermes update` env migration lands with Matrix dark. The
+    # darwin self-heal (sibling) builds python-olm against Homebrew libolm
+    # and installs the missing anchors; None = non-darwin -> upstream path.
+    missing_now = extras.missing("matrix")
+    if missing_now:
+        from plugins.platforms.matrix import adapter_darwin_e2ee
+
+        outcome = adapter_darwin_e2ee.handle_missing_matrix_deps(missing_now, _import, globals())
+        if outcome is None:
+            # A complete install (module-level imports already bound the types) needs no sync; only a
+            # partial one goes through ensure_and_bind, which rebinds after the install.
+            if not extras.ensure_and_bind("matrix", _import, globals()):
+                logger.warning(
+                    "Matrix: required packages not installed or need a restart. "
+                    "Run `hermes pm install`, then restart Hermes."
+                )
+                return False
+        elif not outcome:
+            return False
     return True
 
 
