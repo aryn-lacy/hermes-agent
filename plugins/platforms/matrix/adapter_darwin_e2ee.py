@@ -39,9 +39,9 @@ _PINNED_PACKAGES = {
 # Floor/aux pins: not import anchors, so they ride along on EVERY self-heal
 # install (gating them on ``missing`` would never fire — they are never
 # anchors). aiohttp restates pyproject's CVE floor: this lane resolves fresh
-# outside PM's lock+quarantine, so the floor must be explicit. markdown
-# carries the lock's pin. python-olm resolves from the sdist installed in
-# the same self-heal, not from PyPI (no darwin wheels).
+# outside PM's lock+quarantine, so the floor must be explicit. python-olm
+# resolves from the sdist installed in the same self-heal, not from PyPI
+# (no darwin wheels).
 _FLOOR_PACKAGES = {
     "aiohttp": "aiohttp==3.14.5",
 }
