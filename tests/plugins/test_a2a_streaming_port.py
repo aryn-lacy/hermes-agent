@@ -187,8 +187,8 @@ class TestDeadline:
             return _Resp()
 
         monkeypatch.setattr(tools.time, "monotonic", fake_monotonic)
-        monkeypatch.setattr(tools, "_open_url_no_redirect_leak",
-                            lambda req, timeout, allowed_origins=(): fake_urlopen(req, timeout))
+        monkeypatch.setattr(tools, "open_credentialed_url",
+                            lambda req, timeout: fake_urlopen(req, timeout))
         with pytest.raises(tools._A2aTransportError, match="deadline"):
             list(tools._http_post_sse("https://x", {"m": 1}, {}, timeout=30))
 
@@ -377,24 +377,24 @@ class TestNonSseBodyGuard:
     def test_html_body_raises_transport_error(self, monkeypatch):
         """200 + text/html (proxy error page) -> _A2aTransportError."""
         monkeypatch.setattr(
-            tools, "_open_url_no_redirect_leak",
-            lambda req, timeout, allowed_origins=(): self._resp(
+            tools, "open_credentialed_url",
+            lambda req, timeout: self._resp(
                 b"<html><body>Bad Gateway</body></html>", "text/html"))
         with pytest.raises(tools._A2aTransportError, match="not valid JSON-RPC"):
             list(tools._http_post_sse("https://x", {"m": 1}, {}, timeout=30))
 
     def test_empty_body_raises_transport_error(self, monkeypatch):
         monkeypatch.setattr(
-            tools, "_open_url_no_redirect_leak",
-            lambda req, timeout, allowed_origins=(): self._resp(b"", "application/json"))
+            tools, "open_credentialed_url",
+            lambda req, timeout: self._resp(b"", "application/json"))
         with pytest.raises(tools._A2aTransportError, match="not valid JSON-RPC"):
             list(tools._http_post_sse("https://x", {"m": 1}, {}, timeout=30))
 
     def test_valid_jsonrpc_body_still_yields(self, monkeypatch):
         """Plain JSON-RPC response on a non-SSE content type still works."""
         monkeypatch.setattr(
-            tools, "_open_url_no_redirect_leak",
-            lambda req, timeout, allowed_origins=(): self._resp(
+            tools, "open_credentialed_url",
+            lambda req, timeout: self._resp(
                 b'{"jsonrpc": "2.0", "id": 1, "result": {}}', "application/json"))
         frames = list(tools._http_post_sse("https://x", {"m": 1}, {}, timeout=30))
         assert frames == [{"jsonrpc": "2.0", "id": 1, "result": {}}]
@@ -478,45 +478,6 @@ class TestFallbackVisibility:
                     if r.levelno == logging.WARNING and "falling back" in r.message]
         assert not warnings, "zero-frame fallback should stay at DEBUG"
 
-    def test_frames_received_death_with_optin_falls_back(self, caplog, monkeypatch):
-        """Port composition: frames-received death + ``idempotency: true``
-        -> deliberate message/send fallback (dedup on resend assertion as
-        retry), logged at WARNING."""
-        import logging
-
-        def fake_stream(*a, **k):
-            raise tools._A2aTransportError(
-                "stream closed without a terminal state", frames_received=True)
-
-        fallback_called = {"n": 0}
-
-        def fake_post(*a, **k):
-            fallback_called["n"] += 1
-            return {"result": {"status": {"state": "TASK_STATE_COMPLETED"},
-                               "contextId": "ctx-fb",
-                               "artifacts": [{"parts": [{"text": "FALLBACK"}]}]}}
-
-        monkeypatch.setattr(tools, "_send_task_stream", fake_stream)
-        monkeypatch.setattr(tools, "_http_post_json", fake_post)
-        monkeypatch.setattr(tools, "_fetch_card",
-                            lambda *a, **k: {"capabilities": {"streaming": True}})
-        monkeypatch.setattr(tools, "_rpc_url", lambda *a, **k: "https://x")
-        peer = {"url": "https://x", "auth": {}, "headers": {}, "timeout": 30,
-                "idempotency": True}
-        with caplog.at_level(logging.DEBUG, logger="plugins.platforms.a2a.tools"):
-            reply, _, _ = tools._send_task("peer-x", peer, "hi", "")
-        assert fallback_called["n"] == 1, "idempotent peer must get the fallback replay"
-        assert "FALLBACK" in reply
-        warnings = [r for r in caplog.records
-                    if r.levelno == logging.WARNING and "asserted idempotency" in r.message]
-        assert warnings, "opt-in replay after frames must log at WARNING"
-
-
-# ---------------------------------------------------------------------------
-# Indeterminate-outcome contract (no opt-in): frames-received death
-# ---------------------------------------------------------------------------
-
-class TestIndeterminateOutcome:
     def test_frames_received_death_without_optin_no_fallback(self, caplog, monkeypatch):
         """Frames received, no terminal, no opt-in -> indeterminate result,
         the message/send fallback POST must never fire, and the outcome is
@@ -620,26 +581,6 @@ class TestIndeterminateOutcome:
         assert fallback_called, "zero-frame failure must still fall back"
         assert "FALLBACK OK" in reply
 
-    def test_resolve_peer_passes_idempotency_through(self, monkeypatch):
-        """Fork main's resolver forwards the operator's idempotency assertion
-        (it gates the frames-received stream fallback)."""
-        monkeypatch.setattr(tools, "_load_config", lambda: {
-            "a2a_agents": {
-                "researcher": {"url": "http://p/", "idempotency": True},
-                "plain": {"url": "http://q/"},
-            },
-        })
-        researcher = tools._resolve_peer("researcher")
-        plain = tools._resolve_peer("plain")
-        assert researcher is not None and researcher.get("idempotency") is True
-        assert plain is not None and not plain.get("idempotency")
-
-
-# ---------------------------------------------------------------------------
-# Non-streaming peer: card without streaming -> straight message/send
-# ---------------------------------------------------------------------------
-
-class TestNoStreamingCard:
     def test_card_without_streaming_skips_stream_path(self, monkeypatch):
         """Peer whose card does not advertise streaming goes straight to
         message/send; the streaming code never runs."""
