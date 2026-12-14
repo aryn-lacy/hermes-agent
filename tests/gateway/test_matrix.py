@@ -1395,6 +1395,9 @@ class TestMatrixSyncLoop:
             MForbidden,
             MUnknownToken,
         )
+        from plugins.platforms.matrix.adapter_sync import (
+            _is_permanent_matrix_auth_error,
+        )
 
         adapter = _make_adapter()
 
@@ -1402,25 +1405,25 @@ class TestMatrixSyncLoop:
             "<!DOCTYPE html>... error code: 502 ... "
             "cloudflare.com/5xx-error-landing ... 401 Unauthorized ..."
         )
-        assert adapter._is_permanent_auth_error(
+        assert _is_permanent_matrix_auth_error(
             MatrixUnknownRequestError(http_status=502, text=cf_page)
         ) is False
-        assert adapter._is_permanent_auth_error(
+        assert _is_permanent_matrix_auth_error(
             ConnectionError("connection reset by peer")
         ) is False
-        assert adapter._is_permanent_auth_error(
+        assert _is_permanent_matrix_auth_error(
             asyncio.TimeoutError()
         ) is False
         # Plain-exception text mentioning 401/403 must NOT be trusted either.
-        assert adapter._is_permanent_auth_error(
+        assert _is_permanent_matrix_auth_error(
             RuntimeError("request failed: 401 unauthorized")
         ) is False
 
         # Genuine homeserver auth verdicts.
-        assert adapter._is_permanent_auth_error(
+        assert _is_permanent_matrix_auth_error(
             MUnknownToken(401, "Invalid macaroon")
         ) is True
-        assert adapter._is_permanent_auth_error(
+        assert _is_permanent_matrix_auth_error(
             MForbidden(403, "You are not invited to this room.")
         ) is True
 

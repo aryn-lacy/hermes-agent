@@ -128,4 +128,4 @@ def test_slack_dm_resolution_error_never_echoes_the_proxy_password(monkeypatch):
     assert chat_id is None
     assert error["error"].startswith("Slack DM resolution failed: ")
     assert "S3cretPW" not in error["error"]
-    assert "InvalidURL" in error["error"]
+    assert "<unparseable URL redacted>" in error["error"]
